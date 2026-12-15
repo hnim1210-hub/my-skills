@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "concept/project.schema.json",
+  "title": "Concept project (floor plan geometry, finishes, quantities)",
+  "description": "Single source of truth for floor plan, 3D model, renders and cost estimate. All lengths in millimetres. Coordinates: origin at top-left of the plan, +X to the right, +Y downward (same as the drawing image). Walls are stored by centerline.",
+  "type": "object",
+  "required": ["schemaVersion", "project", "approval", "coordinateSystem", "levels", "walls", "openings", "rooms", "fixtures", "surfaces", "ceilingZones", "materials", "issues"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+
+    "project": {
+      "type": "object",
+      "required": ["name", "sourceImage", "drawingUnit"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "variant": { "type": ["string", "null"] },
+        "sourceImage": { "type": "string", "description": "Repo-relative path of the plan image." },
+        "drawingUnit": { "enum": ["mm", "cm"], "description": "Unit written on the drawing (confirmed by the user). Data is always stored in mm." },
+        "drawingUnitConfirmed": { "type": "boolean", "default": false },
+        "imageCalibration": {
+          "type": ["object", "null"],
+          "description": "Maps drawing mm to image pixels: px = originPx + mm / mmPerPx, per axis.",
+          "additionalProperties": false,
+          "properties": {
+            "mmPerPxX": { "type": "number", "exclusiveMinimum": 0 },
+            "mmPerPxY": { "type": "number", "exclusiveMinimum": 0 },
+            "originPx": { "$ref": "#/$defs/point" }
+          },
+          "required": ["mmPerPxX", "mmPerPxY", "originPx"]
+        },
+        "notes": { "type": ["string", "null"] }
+      }
+    },
+
+    "approval": {
+      "type": "object",
+      "required": ["status", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["draft", "approved"] },
+        "version": { "type": "integer", "minimum": 1 },
+        "approvedAt": { "type": ["string", "null"], "description": "ISO date" },
+        "approvedBy": { "type": ["string", "null"] }
+      }
+    },
+
+    "coordinateSystem": {
+      "const": { "origin": "top-left", "x": "right", "y": "down", "unit": "mm", "wallReference": "centerline" }
+    },
+
+    "levels": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "floorElevation", "ceilingHeight"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "name": { "type": "string" },
+          "floorElevation": { "type": "number" },
+          "ceilingHeight": { "type": "number", "exclusiveMinimum": 0, "description": "Finished floor to finished ceiling, mm. Entered per project." },
+          "sources": { "$ref": "#/$defs/sources" }
+        }
+      }
+    },
+
+    "walls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "level", "start", "end", "thickness", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "level": { "$ref": "#/$defs/id" },
+          "start": { "$ref": "#/$defs/point" },
+          "end": { "$ref": "#/$defs/point" },
+          "arcMid": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/point" }], "description": "For a curved wall: a point on the centerline arc between start and end. null = straight." },
+          "thickness": { "type": "number", "exclusiveMinimum": 0 },
+          "height": { "type": ["number", "null"], "description": "null = up to the level ceiling height." },
+          "kind": { "enum": ["exterior", "interior", "partition", "glass"] },
+          "sources": { "$ref": "#/$defs/sources" },
+          "confirmed": { "type": "boolean", "default": false }
+        }
+      }
+    },
+
+    "openings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "wall", "type", "offset", "width"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "wall": { "$ref": "#/$defs/id" },
+          "type": { "enum": ["door", "sliding-door", "window", "opening"] },
+          "offset": { "type": "number", "minimum": 0, "description": "Distance along the wall centerline from wall.start to the near edge of the opening." },
+          "width": { "type": "number", "exclusiveMinimum": 0 },
+          "height": { "type": ["number", "null"] },
+          "sillHeight": { "type": ["number", "null"], "description": "Bottom of opening above floor; 0 for doors." },
+          "swing": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "hinge": { "enum": ["start", "end"], "description": "Hinge on the side nearer wall.start or wall.end." },
+              "side": { "enum": ["left", "right"], "description": "Leaf opens to the left or right of the direction start->end." }
+            },
+            "required": ["hinge", "side"]
+          },
+          "sources": { "$ref": "#/$defs/sources" },
+          "confirmed": { "type": "boolean", "default": false }
+        }
+      }
+    },
+
+    "rooms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "level", "name", "type", "polygon"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "level": { "$ref": "#/$defs/id" },
+          "name": { "type": "string", "description": "Vietnamese name, e.g. 'Phòng ngủ master'." },
+          "type": { "enum": ["living", "dining", "kitchen", "bedroom", "study", "bathroom", "wc", "laundry", "storage", "wardrobe", "corridor", "entrance", "balcony", "stair", "technical", "other"] },
+          "polygon": { "type": "array", "minItems": 3, "items": { "$ref": "#/$defs/point" }, "description": "Clear interior outline (thông thủy, inner faces of walls), clockwise, not closed (first point not repeated). Open-plan zones are split by an agreed virtual line." },
+          "area": { "type": ["number", "null"], "description": "m², 2 decimals, always recomputed from polygon." },
+          "sources": { "$ref": "#/$defs/sources" },
+          "confirmed": { "type": "boolean", "default": false }
+        }
+      }
+    },
+
+    "fixtures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "room", "category", "name", "position", "size", "rotation"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "room": { "$ref": "#/$defs/id" },
+          "category": { "enum": ["joinery", "loose", "sanitary", "appliance"], "description": "joinery = built-in custom woodwork (quoted in phase 4)." },
+          "name": { "type": "string" },
+          "position": { "$ref": "#/$defs/point", "description": "Centre of the footprint." },
+          "size": {
+            "type": "object", "additionalProperties": false,
+            "required": ["w", "d", "h"],
+            "properties": { "w": { "type": "number" }, "d": { "type": "number" }, "h": { "type": ["number", "null"] } }
+          },
+          "rotation": { "type": "number", "description": "Degrees, clockwise, 0 = width along +X." },
+          "elevation": { "type": ["number", "null"], "description": "Bottom above floor (e.g. wall cabinets)." },
+          "joineryDetail": { "type": ["object", "null"], "description": "Reserved for phase 4 (carcass, doors, drawers, hardware)." },
+          "sources": { "$ref": "#/$defs/sources" },
+          "confirmed": { "type": "boolean", "default": false }
+        }
+      }
+    },
+
+    "surfaces": {
+      "type": "array",
+      "description": "Reserved for phases 2-4. Finish faces: each wall side, floor, ceiling.",
+      "items": {
+        "type": "object",
+        "required": ["id", "room", "kind"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "room": { "$ref": "#/$defs/id" },
+          "kind": { "enum": ["wall-face", "floor", "ceiling"] },
+          "wall": { "type": ["string", "null"] },
+          "side": { "enum": ["left", "right", null] },
+          "material": { "type": ["string", "null"] },
+          "finishLevel": { "enum": ["pho-thong", "trung-cap", "cao-cap", null] }
+        }
+      }
+    },
+
+    "ceilingZones": {
+      "type": "array",
+      "description": "Reserved for phases 2-4 (dropped ceilings, coves).",
+      "items": {
+        "type": "object",
+        "required": ["id", "room", "polygon"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "room": { "$ref": "#/$defs/id" },
+          "polygon": { "type": "array", "items": { "$ref": "#/$defs/point" } },
+          "height": { "type": ["number", "null"] },
+          "type": { "type": ["string", "null"] }
+        }
+      }
+    },
+
+    "materials": { "type": "array", "description": "Reserved for phases 2-4.", "items": { "type": "object" } },
+
+    "issues": {
+      "type": "array",
+      "description": "Report for the user: guesses, conflicts, missing data.",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "kind": { "enum": ["guess", "conflict", "missing"] },
+          "target": { "type": ["string", "null"], "description": "id of the object concerned" },
+          "message": { "type": "string", "description": "Vietnamese." },
+          "resolved": { "type": "boolean", "default": false }
+        }
+      }
+    }
+  },
+
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+    "point": {
+      "type": "object", "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" } }
+    },
+    "sources": {
+      "type": "object",
+      "description": "Provenance per field name (e.g. {\"thickness\": \"drawing\", \"start\": \"computed\"}). Missing key = 'estimated'.",
+      "additionalProperties": { "enum": ["drawing", "computed", "estimated", "default"] }
+    }
+  }
+}
