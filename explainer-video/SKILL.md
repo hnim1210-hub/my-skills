@@ -62,6 +62,29 @@ node "$EXPLAINER_ROOT/core/audio/openspeaker-tts.mjs" \
   --allow-network
 ```
 
+### Step 2b · Voice Check (non-English languages and cloud sandboxes)
+- **Silent-voice trap**: if edge-tts cannot connect, `tts_align.py` silently falls back to `engine: "offline-fallback"` (on Linux this is *silence* with paced captions), and `build-film.mjs` still reports `ok`. Always open the `--out-json` file and check `engine`; never tell the user the video has a voice unless `engine` is `edge-tts` or you produced `voice.wav` yourself.
+- **Languages other than en/zh** (e.g. Vietnamese): `build-film.mjs` passes only `--lang meta.lang`, and unknown languages fall back to an English voice. Do not rely on `meta.narration`; produce `voice.wav` separately:
+  - edge-tts works: `python3 "$EXPLAINER_ROOT/core/audio/tts_align.py" --script-file line.txt --voice vi-VN-NamMinhNeural --out-wav voice.wav --out-json voice.json` (female: `vi-VN-HoaiMyNeural`).
+  - edge-tts blocked (common in cloud containers: its WebSocket is refused by the proxy): use the bundled Google TTS fallback, one narration line per text line:
+
+```bash
+pip install gTTS   # behind a TLS-inspecting proxy also set REQUESTS_CA_BUNDLE to its CA bundle
+python3 "<this-skill-dir>/scripts/voice_lines.py" narration-lines.txt out/voice --lang vi
+# -> out/voice/voice.wav + out/voice/cues.json (exact start/end per line: drive scene windows and captions from it)
+```
+
+- Then skip `build-film.mjs` and run the two steps it wraps (leave `meta.narration` unset in the HTML):
+
+```bash
+pip install scipy numpy   # needed by mix_master.py
+python3 "$EXPLAINER_ROOT/core/audio/mix_master.py" --duration <secs> --bgm <bgm> --events-json events.json --voice out/voice/voice.wav --out out/mix.wav
+node "$EXPLAINER_ROOT/core/render/render-video.mjs" <project.html> --aspect 9:16 --fps 30 --audio out/mix.wav --out out/film.mp4
+```
+
+- Vietnamese text: `Inter` renders all diacritics; for Hán characters use a CJK font present on the machine (`fc-list | grep -i -E "cjk|gothic|noto"`).
+- Project HTML must live inside `$EXPLAINER_ROOT` (e.g. `$EXPLAINER_ROOT/projects/<name>/index.html`) so `/core/runtime/*.js` imports resolve.
+
 ### Step 3 · Author Deterministic Scene HTML
 Create `<project>/index.html` importing from `/core/runtime/stage.js`, `/core/runtime/motion.js`, `/core/runtime/physical-world.js` (`createPhysicalWorld`, `PhysicalMaterials`, `drawMonumentType`, `drawPhysicalCaption`, `drawBoringCorporateSlide`, `drawPaperTearOverlay` — Three.js `ACESFilmicToneMapping` + `PCFSoftShadowMap` real cast shadows!), `/core/runtime/cinema.js`, `/core/runtime/cinema-fx.js`, `/core/runtime/primitives.js`, `/core/runtime/sketch-fx.js`, `/core/runtime/shaders.js`, and `/core/runtime/three-helpers.js`:
 - **Physical World Over Dashboards**: Follow `director-playbook.md` §0 — turn abstract ideas into lit 3D/spatial physical consequences (towers piercing clouds, draining glass tanks, desert monoliths, sunlit levers) rather than dark SaaS boxes of glowing rectangles. Alternate bright daylight/gallery worlds with dramatic dark scenes, and enforce a strict Type Budget (1 monumental phrase/number per beat, zero tiny badge clutter).
